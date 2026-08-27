@@ -21,6 +21,103 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function evaluateSafeExpression (expr: string): string | null {
+  expr = expr.trim()
+  if (!expr) return null
+
+  const singleQuoteRegex = /^'([^'\\]*(?:\\.[^'\\]*)*)'/
+  const doubleQuoteRegex = /^"([^"\\]*(?:\\.[^"\\]*)*)"/
+  const backtickRegex = /^`([^`\\]*(?:\\.[^`\\]*)*)`/
+  const numberRegex = /^\d+/
+  const plusRegex = /^\+/
+
+  let remaining = expr
+  let result = ''
+  let lastWasValue = false
+
+  while (remaining.length > 0) {
+    remaining = remaining.trimStart()
+    if (remaining.length === 0) break
+
+    if (lastWasValue) {
+      const plusMatch = remaining.match(plusRegex)
+      if (!plusMatch) return null
+      remaining = remaining.slice(plusMatch[0].length)
+      lastWasValue = false
+    } else {
+      let matched = false
+
+      const sqMatch = remaining.match(singleQuoteRegex)
+      if (sqMatch) {
+        const content = sqMatch[1].replace(/\\(.)/g, (m, c) => {
+          if (c === 'n') return '\n'
+          if (c === 't') return '\t'
+          if (c === 'r') return '\r'
+          return c
+        })
+        result += content
+        remaining = remaining.slice(sqMatch[0].length)
+        lastWasValue = true
+        matched = true
+      }
+
+      if (!matched) {
+        const dqMatch = remaining.match(doubleQuoteRegex)
+        if (dqMatch) {
+          const content = dqMatch[1].replace(/\\(.)/g, (m, c) => {
+            if (c === 'n') return '\n'
+            if (c === 't') return '\t'
+            if (c === 'r') return '\r'
+            return c
+          })
+          result += content
+          remaining = remaining.slice(dqMatch[0].length)
+          lastWasValue = true
+          matched = true
+        }
+      }
+
+      if (!matched) {
+        const btMatch = remaining.match(backtickRegex)
+        if (btMatch) {
+          const content = btMatch[1]
+          if (content.includes('${')) {
+            return null
+          }
+          const unescapedContent = content.replace(/\\(.)/g, (m, c) => {
+            if (c === 'n') return '\n'
+            if (c === 't') return '\t'
+            if (c === 'r') return '\r'
+            return c
+          })
+          result += unescapedContent
+          remaining = remaining.slice(btMatch[0].length)
+          lastWasValue = true
+          matched = true
+        }
+      }
+
+      if (!matched) {
+        const numMatch = remaining.match(numberRegex)
+        if (numMatch) {
+          result += numMatch[0]
+          remaining = remaining.slice(numMatch[0].length)
+          lastWasValue = true
+          matched = true
+        }
+      }
+
+      if (!matched) {
+        return null
+      }
+    }
+  }
+
+  if (!lastWasValue) return null
+
+  return result
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -58,7 +155,11 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const evaluated = evaluateSafeExpression(code)
+        if (evaluated === null) {
+          throw new Error('Unsafe or invalid username expression')
+        }
+        username = evaluated
       } catch (err) {
         username = '\\' + username
       }

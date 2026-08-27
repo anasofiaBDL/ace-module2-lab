@@ -13,11 +13,36 @@ import { challenges } from '../data/datacache'
 import * as security from '../lib/insecurity'
 import * as utils from '../lib/utils'
 
+function isSafeExpression (code: string): boolean {
+  const forbiddenKeywords = /constructor|__proto__|prototype|process|global|globalThis|module|require|exec|spawn|Function|eval|Object|Reflect|Proxy|Symbol|import|export/
+  if (forbiddenKeywords.test(code)) {
+    return false
+  }
+
+  const stringRegex = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g
+  const strippedCode = code.replace(stringRegex, '""')
+
+  const escapeRegex = /\\(x|u|[0-7])/i
+  if (escapeRegex.test(strippedCode)) {
+    return false
+  }
+
+  const bracketAccessRegex = /([a-zA-Z0-9_$\]\)])\s*\[/
+  if (bracketAccessRegex.test(strippedCode)) {
+    return false
+  }
+
+  return true
+}
+
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
       const orderLinesData = body.orderLinesData || ''
       try {
+        if (!isSafeExpression(orderLinesData)) {
+          throw new Error('Potential sandbox escape detected')
+        }
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
         vm.runInContext('safeEval(orderLinesData)', sandbox, { timeout: 2000 })
